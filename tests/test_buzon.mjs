@@ -61,5 +61,34 @@ ok(!B.validar(fila("alimento", { nombre: "Malo", kcal: 100, prot: 60, hid: 50, g
 ok(!B.validar(fila("alimento", { nombre: "Sin kcal", prot: 1, hid: 1, gra: 1 }), S).ok, "falta kcal");
 ok(!B.validar(fila("alimento", { kcal: 100, prot: 1, hid: 1, gra: 1 }), S).ok, "sin nombre");
 console.log(v.lineas.join(" | "));
+
+// plato (0.7.6): ingredientes del catálogo, valores como en la app
+{
+  const K = await import("../js/comida-calc.js");
+  const arroz = r.alimentos.find(a => !a.archivado && a.tipo !== "plato" && K.factorDe(a) > 1);
+  const otro = r.alimentos.find(a => !a.archivado && a.tipo !== "plato" && !K.factorDe(a) && a.id !== arroz.id);
+  let v = B.validar(fila("plato", { nombre: "Plato de prueba", raciones: 2, ingredientes: [{ id: arroz.id, g: 200 }, { id: otro.id, g: 100 }] }, { id: "p-1" }), S);
+  ok(v.ok && v.cambios.col === "alimentos" && v.cambios.doc.tipo === "plato" && v.cambios.doc.buzonId === "p-1", "plato: " + v.error);
+  const ref = K.valoresPlato({ tipo: "plato", ingredientes: [{ id: arroz.id, g: 200 }, { id: otro.id, g: 100 }], pesoFinal: 0, raciones: 2 }, K.porId(r.alimentos), r.alimentos);
+  ok(Math.abs(v.cambios.doc.kcal - ref.kcal) < 1e-9 && v.cambios.doc.pesoTotal === ref.pesoTotal, "plato: mismos valores que la app");
+  ok(v.avisos.some(a => /estimado/.test(a)), "plato: aviso de peso estimado");
+  ok(B.validar(fila("plato", { nombre: "P", pesoFinal: 500, ingredientes: [{ id: arroz.id, g: 200 }] }), S).cambios.doc.pesoTotal === 500, "plato: peso final pesado");
+  ok(!B.validar(fila("plato", { nombre: "P", ingredientes: [{ id: "no-existe", g: 100 }] }), S).ok, "plato: ingrediente inexistente");
+  ok(!B.validar(fila("plato", { nombre: "P", ingredientes: [] }), S).ok, "plato: sin ingredientes");
+  ok(!B.validar(fila("plato", { nombre: "P", raciones: 0, ingredientes: [{ id: arroz.id, g: 100 }] }), S).ok, "plato: raciones 0");
+  ok(!B.validar(fila("plato", { nombre: "P", ingredientes: [{ id: arroz.id, g: 100, frito: 80 }] }), S).ok, "plato: % frito imposible");
+  ok(!B.validar(fila("plato", { ingredientes: [{ id: arroz.id, g: 100 }] }), S).ok, "plato: sin nombre");
+  // con un alimento nuevo de la misma tanda: espera, y al guardarse (buzonId) ya vale
+  const eAl = { fila: 3, id: "a-1", tipo: "alimento", datosTxt: JSON.stringify({ nombre: "Puerro", kcal: 31, prot: 1.5, hid: 5.4, gra: 0.3, fib: 2 }), estado: "" };
+  const datosP = { nombre: "Crema de puerro", raciones: 2, ingredientes: [{ buzon: "a-1", g: 300 }, { id: otro.id, g: 50 }] };
+  v = B.validar(fila("plato", datosP), { ...S, buzon: [eAl] });
+  ok(!v.ok && v.espera && v.espera[0] === "Puerro" && v.lineas.length >= 3 && /\(nuevo\) Puerro/.test(v.lineas[0]), "plato espera al alimento: " + JSON.stringify(v));
+  ok(!B.validar(fila("plato", datosP), { ...S, buzon: [] }).ok && !B.validar(fila("plato", datosP), { ...S, buzon: [] }).espera, "plato: alimento del buzón inexistente");
+  const al = B.validar(eAl, S); ok(al.ok && al.cambios.doc.buzonId === "a-1", "alimento lleva buzonId");
+  const guardado = { id: "nuevo-puerro", num: 999, ...al.cambios.doc };
+  v = B.validar(fila("plato", datosP), { ...S, alimentos: [...S.alimentos, guardado], buzon: [] });
+  ok(v.ok && v.cambios.doc.ingredientes[0].id === "nuevo-puerro", "plato con el alimento ya guardado: " + v.error);
+  console.log(v.lineas.join(" | "));
+}
 console.log(fallos ? `${fallos} FALLOS` : "TODO CORRECTO");
 process.exit(fallos ? 1 : 0);

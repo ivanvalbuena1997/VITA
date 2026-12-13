@@ -85,6 +85,13 @@ export function calcularPlato(plato, mapa, alimentos) {
   const peso = num(plato.pesoFinal) > 0 ? num(plato.pesoFinal) : cocinado;
   return { total: t, crudo, cocinado, peso, coste: cost, faltaPrecio, aceite, aceiteG, aceiteCant, raciones: num(plato.raciones) > 0 ? num(plato.raciones) : 1 };
 }
+/* Valores guardados de un plato: macros por 100 g del plato terminado, pesos y €/kg */
+export function valoresPlato(p, mapa, alimentos) {
+  const r = calcularPlato(p, mapa, alimentos);
+  const f = r.peso > 0 ? 100 / r.peso : 0;
+  return { ...escalar(r.total, f), pesoTotal: r.peso, pesoCocinado: r.cocinado,
+    precio: r.peso > 0 && r.coste > 0 ? r.coste / r.peso * 1000 : 0, precioIncompleto: r.faltaPrecio };
+}
 /* Recalcula los valores por 100 g de todos los platos (también los que llevan
    otros platos). Devuelve los platos que han cambiado, para guardarlos. */
 export function recalcPlatos(alimentos) {
@@ -92,10 +99,7 @@ export function recalcPlatos(alimentos) {
   for (let pasada = 0; pasada < 6; pasada++) {
     let hubo = false;
     alimentos.filter(esPlato).forEach(p => {
-      const r = calcularPlato(p, mapa, alimentos);
-      const f = r.peso > 0 ? 100 / r.peso : 0;
-      const nuevo = { ...escalar(r.total, f), pesoTotal: r.peso, pesoCocinado: r.cocinado,
-        precio: r.peso > 0 && r.coste > 0 ? r.coste / r.peso * 1000 : 0, precioIncompleto: r.faltaPrecio };
+      const nuevo = valoresPlato(p, mapa, alimentos);
       Object.entries(nuevo).forEach(([k, v]) => {
         const viejo = p[k];
         const igual = typeof v === "number" ? Math.abs(num(viejo) - v) < 1e-4 : viejo === v;

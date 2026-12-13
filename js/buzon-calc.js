@@ -11,14 +11,17 @@
                 items: [ { id, g } | { libre: true, nombre, kcal, prot?, hid?, gra?, fib? } ] }
    - menu:    { nombre, comidas: { desayuno: [items], … } }
    - alimento: { nombre, super?, unidad?: "g"|"ml", kcal, prot, hid, gra, fib?, precio? (€/kg o €/L), factor? }
-               producto nuevo del catálogo; valores por 100 g o 100 ml */
+               producto nuevo del catálogo; valores por 100 g o 100 ml
+   - plato:   { nombre, raciones?, pesoFinal?, aceiteId?, ingredientes: [ { id, g, frito? } | { buzon, g, frito? } ] }
+               plato nuevo del catálogo. { buzon: "<id de fila>" } enlaza un alimento nuevo de este mismo
+               buzón: el plato espera a que se guarde ese alimento (al guardarlo queda con buzonId = id de fila). */
 
 import { COMIDAS, SUPERS } from "./model.js";
 import * as A from "./actividad-calc.js";
 import * as K from "./comida-calc.js";
 
 export const CABECERA = ["id", "escrito", "tipo", "datos (JSON)", "nota", "estado", "detalle"];
-export const TIPOS = { pesaje: "Pesaje", medidas: "Medidas", comida: "Comida del diario", menu: "Menú", alimento: "Alimento nuevo" };
+export const TIPOS = { pesaje: "Pesaje", medidas: "Medidas", comida: "Comida del diario", menu: "Menú", alimento: "Alimento nuevo", plato: "Plato nuevo" };
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const n = v => { const x = typeof v === "number" ? v : parseFloat(String(v ?? "").replace(",", ".")); return Number.isFinite(x) ? x : null; };
 const r1 = v => Math.round(v * 10) / 10;
@@ -33,16 +36,19 @@ export function leerFilas(valores) {
 }
 export const pendientes = entradas => entradas.filter(e => !e.estado);
 
-/* Valida una entrada frente a los datos actuales. Devuelve
-   { ok, error?, titulo, lineas[], avisos[], cambios } — «cambios» es lo que se guardará. */
+/* Valida una entrada frente a los datos actuales (S.buzon = entradas pendientes del buzón,
+   para los platos que usan un alimento nuevo de la misma tanda). Devuelve
+   { ok, error?, espera?, titulo, lineas[], avisos[], cambios } — «cambios» es lo que se guardará;
+   «espera» = nombres de alimentos del buzón que hay que guardar antes (el plato aún no se puede). */
 export function validar(e, S) {
   const base = { titulo: TIPOS[e.tipo] || `Tipo «${e.tipo}»`, lineas: [], avisos: [] };
   const mal = error => ({ ...base, ok: false, error });
   let d;
   try { d = JSON.parse(e.datosTxt); } catch { return mal("Los datos no son un JSON válido."); }
   if (!d || typeof d !== "object") return mal("Faltan los datos.");
-  if (!TIPOS[e.tipo]) return mal("Tipo desconocido (válidos: pesaje, medidas, comida, menu, alimento).");
-  if (e.tipo === "alimento") return validarAlimento(d, S, base, mal);
+  if (!TIPOS[e.tipo]) return mal("Tipo desconocido (válidos: pesaje, medidas, comida, menu, alimento, plato).");
+  if (e.tipo === "alimento") return validarAlimento(d, S, base, mal, e);
+  if (e.tipo === "plato") return validarPlato(d, S, base, mal, e);
 
   if (e.tipo === "pesaje" || e.tipo === "medidas" || e.tipo === "comida") {
     if (!FECHA.test(d.fecha || "")) return mal("Falta la fecha (AAAA-MM-DD).");
@@ -141,7 +147,7 @@ export function validar(e, S) {
 }
 
 /* Producto nuevo para el catálogo (Comida → Alimentos) */
-function validarAlimento(d, S, base, mal) {
+function validarAlimento(d, S, base, mal, e = {}) {
   const nombre = String(d.nombre || "").trim().replace(/\s+/g, " ").slice(0, 80);
   if (!nombre) return mal("El alimento necesita nombre.");
   const unidad = d.unidad === "ml" ? "ml" : "g", u100 = `100 ${unidad}`;
@@ -165,5 +171,66 @@ function validarAlimento(d, S, base, mal) {
   if (v.kcal > 0 && calc > 0 && Math.abs(calc - v.kcal) > Math.max(15, v.kcal * 0.12)) base.avisos.push(`De los macros salen unas ${Math.round(calc)} kcal, no ${Math.round(v.kcal)}: revisa la etiqueta.`);
   const par = K.parecidos(nombre, S.alimentos, null);
   if (par.length) base.avisos.push(`Ya tienes «${par[0].nombre}»: se creará otro aparte.`);
-  return { ...base, ok: true, cambios: { col: "alimentos", nuevo: true, doc: { tipo: "basico", nombre, super: sup, unidad, precio, factor, ...v } } };
+  return { ...base, ok: true, cambios: { col: "alimentos", nuevo: true, doc: { tipo: "basico", nombre, super: sup, unidad, precio, factor, ...v, ...(e.id ? { buzonId: e.id } : {}) } } };
+}
+
+/* Plato nuevo para el catálogo. Ingredientes del catálogo ({ id }) o alimentos nuevos de
+   este buzón ({ buzon: id de su fila }). Los valores por 100 g se calculan como en la app. */
+const MAX_INGREDIENTES = 40;
+function validarPlato(d, S, base, mal, e = {}) {
+  const nombre = String(d.nombre || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  if (!nombre) return mal("El plato necesita nombre.");
+  const lista = d.ingredientes;
+  if (!Array.isArray(lista) || !lista.length) return mal("El plato no tiene ingredientes.");
+  if (lista.length > MAX_INGREDIENTES) return mal(`Demasiados ingredientes (máximo ${MAX_INGREDIENTES}).`);
+  const mapa = K.porId(S.alimentos), temporales = [], espera = [], ingredientes = [], desc = [];
+  for (const it of lista) {
+    if (!it || typeof it !== "object") return mal("Hay un ingrediente vacío.");
+    let a;
+    if (it.buzon != null) {
+      const ref = String(it.buzon).trim();
+      a = S.alimentos.find(x => x.buzonId === ref && !x.archivado);
+      if (!a) {   // aún en el buzón: se usa su versión validada para calcular y el plato espera
+        const pend = (S.buzon || []).find(x => x.id === ref && x.tipo === "alimento" && !x.estado);
+        const v = pend && validar(pend, { ...S, buzon: [] });
+        if (!v || !v.ok) return mal(`El ingrediente «${ref}» no es un alimento nuevo válido de este buzón (¿se descartó o tiene un error?).`);
+        a = temporales.find(x => x.id === "buzon:" + ref) || { id: "buzon:" + ref, ...v.cambios.doc };
+        if (!temporales.includes(a)) { temporales.push(a); espera.push(a.nombre); }
+      }
+    } else {
+      a = mapa[it.id];
+      if (!a) return mal(`El ingrediente «${it.id}» no existe en el catálogo.`);
+      if (a.archivado) return mal(`«${a.nombre}» está borrado del catálogo.`);
+    }
+    const g = n(it.g); if (g == null || g <= 0 || g > 10000) return mal(`Cantidad no válida para «${a.nombre}» (1–10 000 ${K.unidad(a)}).`);
+    const frito = it.frito == null ? 0 : n(it.frito);
+    if (frito == null || frito < 0 || frito > 30) return mal(`«${a.nombre}»: % de aceite absorbido no válido (0–30; frito ≈ 8, rebozado ≈ 15).`);
+    ingredientes.push({ id: a.id, g: r1(g), ...(frito > 0 ? { frito: r1(frito) } : {}) });
+    desc.push(`${temporales.includes(a) ? "(nuevo) " : a.num ? `#${a.num} ` : ""}${a.nombre} ${f1(g)} ${K.unidad(a)}${K.factorDe(a) ? " crudo" : ""}${frito > 0 ? ` (frito, ${f1(frito)} %)` : ""}`);
+  }
+  const raciones = d.raciones == null ? 1 : n(d.raciones);
+  if (raciones == null || raciones < 1 || raciones > 50 || !Number.isInteger(raciones)) return mal("Raciones no válidas (número entero de 1 a 50).");
+  const pesoFinal = d.pesoFinal == null ? 0 : n(d.pesoFinal);
+  if (pesoFinal == null || (pesoFinal !== 0 && (pesoFinal < 10 || pesoFinal > 30000))) return mal("Peso final no válido (0 = estimarlo; si no, 10–30 000 g).");
+  let aceiteId = null;
+  if (d.aceiteId != null && d.aceiteId !== "") {
+    const ac = mapa[d.aceiteId];
+    if (!ac || ac.archivado || K.esPlato(ac)) return mal(`El aceite «${d.aceiteId}» no es un producto del catálogo.`);
+    aceiteId = ac.id;
+  }
+  const plato = { tipo: "plato", nombre, ingredientes, pesoFinal: Math.round(pesoFinal), raciones, ...(aceiteId && ingredientes.some(i => i.frito) ? { aceiteId } : {}) };
+  const todos = [...S.alimentos, ...temporales], mp = K.porId(todos);
+  const r = K.calcularPlato(plato, mp, todos), val = K.valoresPlato(plato, mp, todos);
+  if (!(r.peso > 0)) return mal("No sale peso del plato: revisa los gramos.");
+  const t100 = K.escalar(r.total, 100 / r.peso), tr = K.escalar(r.total, 1 / raciones);
+  base.titulo += ` · «${nombre}»`;
+  base.lineas.push(`Ingredientes: ${desc.join(", ")}`);
+  base.lineas.push(`Por 100 g: ${Math.round(t100.kcal)} kcal · P ${f1(t100.prot)} · H ${f1(t100.hid)} · G ${f1(t100.gra)} · fibra ${f1(t100.fib)} g`);
+  base.lineas.push(`Por ración (${Math.round(r.peso / raciones)} g): ${Math.round(tr.kcal)} kcal · P ${f1(tr.prot)} · H ${f1(tr.hid)} · G ${f1(tr.gra)} g`);
+  base.lineas.push(`Plato entero: ${Math.round(r.peso)} g ${pesoFinal ? "(pesado)" : "(estimado)"} · ${raciones} ${raciones === 1 ? "ración" : "raciones"}${r.aceiteG > 0 && r.aceite ? ` · aceite absorbido ≈ ${Math.round(r.aceiteG)} g de ${r.aceite.nombre}` : ""}`);
+  if (!pesoFinal) base.avisos.push(`Peso del plato hecho estimado (${Math.round(r.crudo)} g en crudo → ${Math.round(r.peso)} g con los factores de cocción). Si lo pesas ya hecho, pon el peso en la app: los valores por 100 g serán más exactos.`);
+  const par = K.parecidos(nombre, S.alimentos.filter(K.esPlato), null);   // solo otros platos
+  if (par.length) base.avisos.push(`Ya tienes el plato «${par[0].nombre}»: se creará otro aparte.`);
+  if (espera.length) return { ...base, ok: false, espera, error: `Antes hay que guardar ${espera.map(x => `«${x}»`).join(", ")} (alimento nuevo de este buzón).` };
+  return { ...base, ok: true, cambios: { col: "alimentos", nuevo: true, doc: { ...plato, ...val, ...(e.id ? { buzonId: e.id } : {}) } } };
 }
