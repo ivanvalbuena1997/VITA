@@ -14,12 +14,35 @@
      (v en m/min; ACSM la valida por encima de unos 8 km/h); bici
      VO2 = 1,8·W·6,12/peso + 3,5; kcal = VO2 · peso · min / 1000 · 5.
      Bici sin vatios: 5,5 / 6,8 / 8,8 MET (suave / moderada / intensa).
+   - Pádel, por MET: el Compendio 2024 no tiene pádel; se usa tenis dobles, de
+     exigencia fisiológica parecida: 4,5 MET (tranquilo) y 6,0 MET (intenso).
+     Con FC media, el MET se interpola entre 4,5 (≤ 70 % de la FC máx.) y 6,0
+     (≥ 85 %), con FC máx. = 208 − 0,7·edad (Tanaka 2001). No se usan
+     ecuaciones de gasto por FC (p. ej. Keytel 2005): en el pádel la FC media va
+     al 80-85 % de la máxima con un VO2 por debajo del 50 % del máximo
+     (Carrasco et al. 2011), así que inflarían el gasto (≈ el doble).
    - Digestión (efecto térmico de los alimentos): ≈ 10 % de lo comido.
    - Calibración: gasto real medio = ingesta media − cambio de peso · 7.700 kcal/kg. */
 
 import { edadEn, toISO } from "./model.js";
 
-export const MET = { caminar: 3.5, serie: 6, descanso: 1.5, bici: { suave: 5.5, moderada: 6.8, intensa: 8.8 } };
+export const MET = { caminar: 3.5, serie: 6, descanso: 1.5, bici: { suave: 5.5, moderada: 6.8, intensa: 8.8 }, padel: { tranquilo: 4.5, intenso: 6.0 } };
+/* Pádel sin pasos del reloj: metros por minuto aproximados (unos 3 km por partido
+   de 1 hora en la bibliografía; muy variable). Solo para descontar del día los
+   pasos que ya contó el reloj. */
+export const PADEL_M_MIN = 50, FC_MIN = 60, FC_MAX = 220, PADEL_PCT_FC = [70, 85];
+export const fcMaxima = edad => 208 - 0.7 * edad;   // Tanaka, Monahan y Seals (2001)
+/* MET de un pádel: { met, metodo: "fc" | "intensidad", pctFc } */
+export function metPadel(c, perfil, fecha) {
+  const fc = n0(c.fc), edad = perfil ? edadEn(perfil.nacimiento, fecha) : null;
+  const [lo, hi] = PADEL_PCT_FC, [mLo, mHi] = [MET.padel.tranquilo, MET.padel.intenso];
+  if (fc >= FC_MIN && fc <= FC_MAX && edad != null) {
+    const pct = fc / fcMaxima(edad) * 100;
+    const met = Math.min(mHi, Math.max(mLo, mLo + (pct - lo) / (hi - lo) * (mHi - mLo)));
+    return { met, metodo: "fc", pctFc: pct };
+  }
+  return { met: MET.padel[c.intensidad] || mLo, metodo: "intensidad", pctFc: null };
+}
 export const ZANCADA = 0.415, KMH_PASEO = 4.5, KCAL_POR_KG = 7700;
 /* Cadencia típica aproximada de un corredor aficionado (pasos/min). Solo se usa
    para estimar los pasos de una carrera con reloj si no apuntas los del reloj. */
@@ -77,8 +100,9 @@ export function cardioMin(c) {
   if (esCinta(c) && n0(c.km) && n0(c.velocidad)) return n0(c.km) / n0(c.velocidad) * 60;
   return 0;
 }
-export function cardioKcal(c, peso) {
+export function cardioKcal(c, peso, perfil = null, fecha = undefined) {
   const min = cardioMin(c); if (!(peso > 0) || !min) return 0;
+  if (c.tipo === "padel") return netKcal(metPadel(c, perfil, fecha).met, peso, min);
   if (esCinta(c)) {
     const v = velocidadCinta(c); if (!v) return 0;
     const S = v * 1000 / 60, G = n0(c.inclinacion) / 100;
@@ -93,8 +117,9 @@ export function cardioKcal(c, peso) {
 }
 /* Pasos de la cinta que ya están en el recuento del día (si llevabas el reloj) */
 export function cardioPasos(c, altura) {
-  if (!esCinta(c) || c.llevaba === false) return 0;
+  if (!(esCinta(c) || c.tipo === "padel") || c.llevaba === false) return 0;
   const p = n0(c.pasosReloj); if (p) return Math.round(p);
+  if (c.tipo === "padel") return altura > 0 ? Math.round(cardioMin(c) * PADEL_M_MIN / (altura * ZANCADA / 100)) : 0;
   if (c.tipo === "carrera") return Math.round(cardioMin(c) * CADENCIA_CARRERA);
   let km = n0(c.km); if (!km && n0(c.velocidad)) km = n0(c.velocidad) * cardioMin(c) / 60;
   return km && altura > 0 ? Math.round(km * 1000 / (altura * ZANCADA / 100)) : 0;
@@ -128,7 +153,7 @@ export function gastoDia(fecha, ctx) {
   const descontados = Math.min(pasos, cardio.reduce((s, c) => s + cardioPasos(c, altura), 0));
   const kPasos = netKcal(MET.caminar, peso, minutosPasos(pasos - descontados, altura));
   const en = entreno(sesion, peso, a.entreno);
-  const kCardio = cardio.reduce((s, c) => s + cardioKcal(c, peso), 0);
+  const kCardio = cardio.reduce((s, c) => s + cardioKcal(c, peso, perfil, fecha), 0);
   const ingesta = ctx.ingesta[fecha];
   const kDigestion = ingesta != null ? ingesta * (a.gasto.digestionPct ?? 10) / 100 : 0;
   const total = b == null ? null : b + kPasos + en.kcal + kCardio + kDigestion;

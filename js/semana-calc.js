@@ -134,6 +134,7 @@ export function exportarSemana(lunes, datos, { version, hoy } = {}) {
     if (d.pasos) o.pasos = d.pasos;
     if (d.cardio && d.cardio.length) o.cardio = d.cardio.map(c => A.esCinta(c)
       ? `${c.tipo === "carrera" ? "correr en cinta" : "andar en cinta"} ${r1(A.cardioMin(c))} min a ${r1(A.velocidadCinta(c))} km/h y ${c.inclinacion || 0} %${c.km ? ` (${c.km} km)` : ""}`
+      : c.tipo === "padel" ? `pádel ${r1(A.cardioMin(c))} min${c.fc ? `, FC media ${c.fc} lpm` : `, intensidad ${c.intensidad || "tranquilo"}`}`
       : `bici ${r1(A.cardioMin(c))} min${c.vatios ? ` a ${c.vatios} W` : ` intensidad ${c.intensidad || "moderada"}`}`);
     if (s && s.ejercicios.some(e => e.series.some(completa))) o.entreno = {
       volumen_kg: r0(volumenKg(s)),

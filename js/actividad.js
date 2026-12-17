@@ -156,9 +156,9 @@ function vDia() {
     ${bloqueMedidas(d)}</div>
   <div class="card" data-sec="d-cardio"><p class="card-title">Cardio</p>
     ${(d.cardio || []).map((c, i) => `<button class="item" data-a="cardio-editar" data-i="${i}"><span class="item-main"><b>${TIPO_CARDIO[c.tipo] || "Cardio"} · ${f1(A.cardioMin(c))} min</b>
-      <span class="muted">${A.esCinta(c) ? `${f1(A.velocidadCinta(c))} km/h · ${f1(c.inclinacion)} %${c.km ? ` · ${f2(c.km)} km` : ""}${c.pasosReloj ? ` · ${f0(c.pasosReloj)} pasos` : c.tipo === "carrera" && c.llevaba !== false ? ` · ≈ ${f0(A.cardioPasos(c))} pasos (estimados)` : ""}${c.llevaba === false ? " · sin reloj" : ""}` : (c.vatios ? `${f0(c.vatios)} W` : `intensidad ${c.intensidad || "moderada"}`)}</span></span>
-      <span class="item-kcal mono">${f0(A.cardioKcal(c, g.peso))}</span></button>`).join("") || `<p class="muted" style="margin:0">Sin cardio este día.</p>`}
-    ${P.cardio ? formCardio(d) : `<div class="btn-row"><button class="btn sm" data-a="cardio-nuevo" data-v="cinta">${C.icon("mas", 16)}Andar en cinta</button><button class="btn sm" data-a="cardio-nuevo" data-v="carrera">${C.icon("mas", 16)}Correr en cinta</button><button class="btn sm" data-a="cardio-nuevo" data-v="bici">${C.icon("mas", 16)}Bici</button></div>`}</div>
+      <span class="muted">${esc(detalleCardio(c, P.fecha))}</span></span>
+      <span class="item-kcal mono">${f0(A.cardioKcal(c, g.peso, C.S.ajustes.perfil, P.fecha))}</span></button>`).join("") || `<p class="muted" style="margin:0">Sin cardio este día.</p>`}
+    ${P.cardio ? formCardio(d) : `<div class="btn-row"><button class="btn sm" data-a="cardio-nuevo" data-v="cinta">${C.icon("mas", 16)}Andar en cinta</button><button class="btn sm" data-a="cardio-nuevo" data-v="carrera">${C.icon("mas", 16)}Correr en cinta</button><button class="btn sm" data-a="cardio-nuevo" data-v="bici">${C.icon("mas", 16)}Bici</button><button class="btn sm" data-a="cardio-nuevo" data-v="padel">${C.icon("mas", 16)}Pádel</button></div>`}</div>
   <div class="card" data-sec="d-gasto"><p class="card-title">Gasto del día</p>
     ${g.total == null ? `<p class="err" style="margin:0">Faltan datos para calcularlo: ${esc(g.faltan.join(", "))}. Complétalos en Ajustes → Cuerpo.</p>` : `
     ${filaGasto("Basal", g.basal, "Mifflin-St Jeor")}
@@ -224,7 +224,17 @@ function formSueno(s) {
     <p class="muted" style="margin:0">Horas dormidas sin contar los ratos despierto, como las da el reloj («7:30» o «7,5»). Si solo pones las horas de acostarte y despertarte, se usa la diferencia. ${hayHC() ? "Lo que corrijas aquí queda «a mano» y la sincronización no lo toca." : "Cuando funcione la app compañera, llegará solo desde Health Connect, con las fases."}</p>
     <div class="btn-row">${s ? `<button class="btn sm danger" type="button" data-a="sueno-borrar">${C.icon("papelera", 16)}Quitar</button><button class="btn sm" type="button" data-a="sueno-cancelar">Cancelar</button>` : ""}<button class="btn sm primary" type="submit">Guardar</button></div></form>`;
 }
-const TIPO_CARDIO = { cinta: "Andar en cinta", carrera: "Correr en cinta", bici: "Bici" };
+const TIPO_CARDIO = { cinta: "Andar en cinta", carrera: "Correr en cinta", bici: "Bici", padel: "Pádel" };
+/* Texto de la línea de un cardio en la lista del día */
+function detalleCardio(c, fecha) {
+  if (A.esCinta(c)) return `${f1(A.velocidadCinta(c))} km/h · ${f1(c.inclinacion)} %${c.km ? ` · ${f2(c.km)} km` : ""}${c.pasosReloj ? ` · ${f0(c.pasosReloj)} pasos` : c.tipo === "carrera" && c.llevaba !== false ? ` · ≈ ${f0(A.cardioPasos(c))} pasos (estimados)` : ""}${c.llevaba === false ? " · sin reloj" : ""}`;
+  if (c.tipo === "padel") {
+    const m = A.metPadel(c, C.S.ajustes.perfil, fecha);
+    const pasos = c.llevaba === false ? " · sin reloj" : c.pasosReloj ? ` · ${f0(c.pasosReloj)} pasos` : ` · ≈ ${f0(A.cardioPasos(c, num(C.S.ajustes.perfil.altura)))} pasos (estimados)`;
+    return `${m.metodo === "fc" ? `FC media ${f0(c.fc)} lpm (${f0(m.pctFc)} % de la máx.)` : `${c.intensidad === "intenso" ? "intenso" : "tranquilo"}${c.fc ? " (falta la fecha de nacimiento para usar la FC)" : ""}`} · ${f1(m.met)} MET${pasos}`;
+  }
+  return c.vatios ? `${f0(c.vatios)} W` : `intensidad ${c.intensidad || "moderada"}`;
+}
 function formCardio(d) {
   const c = P.cardio.idx != null ? (d.cardio || [])[P.cardio.idx] || {} : {};
   const t = P.cardio.tipo, v = k => c[k] != null && c[k] !== "" ? String(c[k]).replace(".", ",") : "";
@@ -246,6 +256,13 @@ function formCardio(d) {
       <label class="campo">Pasos del reloj<input name="pasosReloj" inputmode="numeric" value="${v("pasosReloj")}" placeholder="opcional"></label></div>
       <label class="check"><input type="checkbox" name="llevaba" ${c.llevaba !== false ? "checked" : ""}><span>Llevaba el reloj (sus pasos ya están en el total del día)</span></label>
       <p class="muted" style="margin:0">Pon los minutos o la distancia. Si llevabas el reloj, esos pasos se descuentan del día para no contarlos dos veces.</p>`
+    : t === "padel" ? `<div class="grid2">
+      <label class="campo">Minutos<input name="min" inputmode="decimal" value="${v("min")}" placeholder="toda la sesión"></label>
+      <label class="campo">FC media (lpm)<input name="fc" inputmode="numeric" value="${v("fc")}" placeholder="opcional"></label>
+      <label class="campo">Intensidad<select name="intensidad">${[["tranquilo", "Tranquilo"], ["intenso", "Intenso"]].map(([k, n]) => `<option value="${k}" ${(c.intensidad || "tranquilo") === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label class="campo">Pasos del reloj<input name="pasosReloj" inputmode="numeric" value="${v("pasosReloj")}" placeholder="opcional"></label></div>
+      <label class="check"><input type="checkbox" name="llevaba" ${c.llevaba !== false ? "checked" : ""}><span>Llevaba el reloj (sus pasos ya están en el total del día)</span></label>
+      <p class="muted" style="margin:0"><b>Minutos:</b> toda la sesión, calentamiento incluido. <b>FC media:</b> la del entrenamiento en el reloj; si la pones, fija la intensidad por ti (de 4,5 MET al 70 % de tu FC máxima estimada a 6,0 MET al 85 % o más) y el desplegable no se usa. <b>Intensidad</b> (sin FC): tranquilo = amistoso o peloteo, hablas sin problema entre puntos (4,5 MET); intenso = partido competido, puntos largos, acabas respirando fuerte (6,0 MET). <b>Pasos:</b> se descuentan del día para no contarlos dos veces; si no los pones, se estiman (unos ${A.PADEL_M_MIN} m por minuto, aproximado).</p>`
     : `<div class="grid2">
       <label class="campo">Minutos<input name="min" inputmode="decimal" value="${v("min")}"></label>
       <label class="campo">Vatios medios<input name="vatios" inputmode="numeric" value="${v("vatios")}" placeholder="si la bici los da"></label></div>
@@ -528,6 +545,7 @@ export function submit(form) {
     const fd = new FormData(form), tipo = P.cardio.tipo, idx = P.cardio.idx;
     const c = { id: idx != null ? ((diaDe(P.fecha) || {}).cardio[idx] || {}).id || nId() : nId(), tipo, min: num(fd.get("min")) };
     if (A.esCinta(c)) Object.assign(c, { velocidad: num(fd.get("velocidad")), inclinacion: num(fd.get("inclinacion")) ?? 0, km: num(fd.get("km")), pasosReloj: num(fd.get("pasosReloj")), llevaba: !!fd.get("llevaba") });
+    else if (tipo === "padel") Object.assign(c, { fc: num(fd.get("fc")), intensidad: fd.get("intensidad") === "intenso" ? "intenso" : "tranquilo", pasosReloj: num(fd.get("pasosReloj")), llevaba: !!fd.get("llevaba") });
     else Object.assign(c, { vatios: num(fd.get("vatios")), intensidad: fd.get("intensidad") || "moderada" });
     if (tipo === "carrera") {
       if (!c.min && !(c.km && c.velocidad)) { C.toast("Pon los minutos y la distancia."); return true; }
@@ -535,6 +553,10 @@ export function submit(form) {
       const vel = A.velocidadCinta(c);
       if (vel < 4 || vel > 25) { C.toast(`Sale una velocidad media de ${f1(vel)} km/h: revisa el tiempo y la distancia.`); return true; }
       if (c.inclinacion > 20) { C.toast("Revisa la inclinación (máximo 20 %)."); return true; }
+    } else if (tipo === "padel") {
+      if (!c.min || c.min < 5 || c.min > 300) { C.toast("Pon los minutos (de 5 a 300)."); return true; }
+      if (c.fc != null && (c.fc < A.FC_MIN || c.fc > A.FC_MAX)) { C.toast(`Revisa la FC media (entre ${A.FC_MIN} y ${A.FC_MAX} lpm).`); return true; }
+      if (c.pasosReloj != null && c.pasosReloj > 40000) { C.toast("Revisa los pasos del reloj."); return true; }
     } else {
       if (!A.cardioMin(c)) { C.toast(tipo === "cinta" ? "Pon los minutos, o la distancia y la velocidad." : "Pon los minutos."); return true; }
       if (tipo === "cinta" && !c.velocidad) { C.toast("Pon la velocidad."); return true; }

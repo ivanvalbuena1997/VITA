@@ -94,5 +94,25 @@ ok(!cal2.listo && cal2.diasComida === 8, "días incompletos fuera: " + cal2.dias
   ok(R.brazoD.cambio === 0.5 && R.brazoD.cambioRango === null && R.brazoI.anterior === null, "brazo");
   ok(!R.pecho && A.serieMedida(ds, "cintura").length === 3, "series");
 }
+// Pádel (0.7.7)
+{
+  const perfil = { sexo: "hombre", nacimiento: "1991-12-17", altura: 175 }, f = "2026-12-17";   // 35 años → FC máx. 183,5
+  ok(Math.abs(A.fcMaxima(35) - 183.5) < 1e-9, "FC máxima Tanaka");
+  const m = fc => A.metPadel({ tipo: "padel", fc }, perfil, f);
+  ok(m(0.7 * 183.5).met === 4.5 && m(0.85 * 183.5).met === 6 && m(100).met === 4.5 && m(200).met === 6, "MET por FC en los extremos");
+  ok(Math.abs(m(0.775 * 183.5).met - 5.25) < 1e-9 && m(140).metodo === "fc", "MET por FC interpolado");
+  ok(A.metPadel({ fc: 140, intensidad: "intenso" }, { altura: 175 }, f).metodo === "intensidad" && A.metPadel({ fc: 140, intensidad: "intenso" }, { altura: 175 }, f).met === 6, "sin fecha de nacimiento: la intensidad");
+  ok(A.metPadel({ fc: 30 }, perfil, f).metodo === "intensidad", "FC imposible: se ignora");
+  const tranq = A.cardioKcal({ tipo: "padel", min: 90, intensidad: "tranquilo" }, 65, perfil, f), inten = A.cardioKcal({ tipo: "padel", min: 90, intensidad: "intenso" }, 65, perfil, f);
+  ok(Math.abs(tranq - A.netKcal(4.5, 65, 90)) < 1e-9 && Math.abs(inten - A.netKcal(6.0, 65, 90)) < 1e-9, `pádel por MET: ${tranq.toFixed(0)} / ${inten.toFixed(0)}`);
+  ok(Math.abs(A.cardioKcal({ tipo: "padel", min: 90, fc: 140 }, 70, perfil, f) - A.netKcal(m(140).met, 70, 90)) < 1e-9, "pádel con FC");
+  ok(A.cardioPasos({ tipo: "padel", min: 90, pasosReloj: 7000 }, 175) === 7000 && A.cardioPasos({ tipo: "padel", min: 90, llevaba: false }, 175) === 0, "pasos del pádel");
+  ok(A.cardioPasos({ tipo: "padel", min: 60 }, 175) === Math.round(60 * A.PADEL_M_MIN / (175 * A.ZANCADA / 100)), "pasos del pádel estimados");
+  // en el gasto del día: los pasos del pádel se descuentan
+  const ctx = { dias: [...["2026-12-14", "2026-12-15", "2026-12-16"].map(x => ({ fecha: x, peso: 65 })), { fecha: f, peso: 65, pasos: 12000, cardio: [{ tipo: "padel", min: 90, pasosReloj: 7000, intensidad: "intenso" }] }], sesiones: [], ingesta: {},
+    ajustes: { perfil, entreno: { segundosSerie: 60, descansoMin: 2 }, gasto: {}, objetivo: { kcal: 2000 } } };
+  const g = A.gastoDia(f, ctx);
+  ok(g.descontados === 7000 && Math.abs(g.kCardio - A.netKcal(6.0, g.peso, 90)) < 1e-9 && g.kCardio > 0, `gasto del día con pádel: ${JSON.stringify({ d: g.descontados, k: g.kCardio })}`);
+}
 console.log(fallos ? `${fallos} FALLOS` : "TODO CORRECTO");
 process.exit(fallos ? 1 : 0);
