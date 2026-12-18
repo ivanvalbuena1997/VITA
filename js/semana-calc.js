@@ -70,7 +70,8 @@ export function resumenSemana(lunes, datos, hoy) {
   const entreno = { sesiones: ses.length, series: ses.reduce((a, s) => a + s.ejercicios.reduce((b, e) => b + e.series.filter(completa).length, 0), 0),
     volumenKg: ses.reduce((a, s) => a + volumenKg(s), 0), porGrupo: row, nota: notaVolumen(row, rangos), fueraDeRango: fuera };
   // comida
-  const diasComida = X.diario.filter(d => completo(d.fecha) && X.ingesta[d.fecha]);
+  const libres = A.libresEn(X.dias);   // días libres: fuera de las medias (ver actividad-calc)
+  const diasComida = X.diario.filter(d => completo(d.fecha) && X.ingesta[d.fecha] && !libres[d.fecha]);
   const tots = diasComida.map(d => K.totalComidas(d.comidas, X.mapa));
   const media = k => tots.length ? tots.reduce((s, t) => s + t[k], 0) / tots.length : null;
   const pesoCalc = A.pesoEn(X.dias, aj.perfil, fechas[fechas.length - 1] || lunes).valor;
@@ -81,12 +82,12 @@ export function resumenSemana(lunes, datos, hoy) {
     dentro10: tots.filter(t => Math.abs(t.kcal / obj.kcal * 100 - 100) <= 10).length, objetivo: obj, costeMedio: diasComida.length ? coste / diasComida.length : null };
   // actividad y gasto
   const dias = completas.map(f => X.dias.find(d => d.fecha === f)).filter(Boolean);
-  const pasos = dias.filter(d => d.pasos > 0).map(d => d.pasos);
+  const pasos = dias.filter(d => d.pasos > 0 && A.cuentaActividad(d)).map(d => d.pasos);
   const cardio = dias.flatMap(d => (d.cardio || []).map(c => ({ ...c, fecha: d.fecha })));
   const cal = A.calibracion(sumarDias(hoy || sumarDias(lunes, 7), -1), X.gctx);
   const fac = aj.gasto.usarCalibracion !== false && cal.listo ? cal.factor : 1;
-  const gastos = completas.map(f => A.gastoDia(f, X.gctx)).filter(g => g.total != null && (g.conPasos || g.entreno.series || g.cardio.length || g.ingesta != null));
-  const conAmbos = gastos.filter(g => g.ingesta != null);
+  const gastos = completas.map(f => A.gastoDia(f, X.gctx)).filter(g => g.total != null && g.libre !== "enfermo" && (g.conPasos || g.entreno.series || g.cardio.length || g.ingesta != null));
+  const conAmbos = gastos.filter(g => g.ingesta != null && !g.libre);
   const actividad = { pasosMedia: pasos.length ? pasos.reduce((a, b) => a + b, 0) / pasos.length : null, diasPasos: pasos.length,
     diasObjetivo: pasos.filter(p => p >= (aj.actividad.pasosObjetivo || 8000)).length,
     cardio: { sesiones: cardio.length, min: cardio.reduce((s, c) => s + A.cardioMin(c), 0) },
@@ -103,12 +104,13 @@ export function resumenSemana(lunes, datos, hoy) {
   const peso = { pesajes: semana, media: m(semana), mediaAnterior: m(antes), cambio: m(semana) != null && m(antes) != null ? m(semana) - m(antes) : null,
     kgSemana: pend != null ? pend * 7 : null, calculo: pesoCalc };
   // sueño: la noche cuenta el día en que te despiertas (también hoy)
-  const sueno = A.resumenSueno(X.dias, fechas, (aj.sueno || {}).objetivoH || A.SUENO_OBJETIVO_H);
+  const sueno = A.resumenSueno(X.dias, fechas.filter(f => libres[f] !== "enfermo"), (aj.sueno || {}).objetivoH || A.SUENO_OBJETIVO_H);
   // composición corporal (báscula): medias de las medidas de la semana
   const cs = A.composiciones(X.dias).filter(x => enSemana(x.fecha));
   const mc = k => { const v = cs.map(x => x[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const composicion = { medidas: cs.length, grasaPct: mc("grasaPct"), grasaKg: mc("grasaKg"), magraKg: mc("magraKg"), musculoKg: mc("musculoKg") };
-  return { lunes, domingo: sumarDias(lunes, 6), fechas, completas, entreno, comida, actividad, peso, sueno, composicion };
+  const diasLibres = fechas.filter(f => libres[f]).map(f => ({ fecha: f, motivo: libres[f] }));
+  return { lunes, domingo: sumarDias(lunes, 6), fechas, completas, entreno, comida, actividad, peso, sueno, composicion, libres: diasLibres };
 }
 
 /* ---------- exportación para el entrenador IA ----------
@@ -126,6 +128,7 @@ export function exportarSemana(lunes, datos, { version, hoy } = {}) {
     const di = X.diario.find(x => x.fecha === f);
     const g = A.gastoDia(f, X.gctx);
     const o = { fecha: f, dia: DIAS[new Date(f + "T00:00:00").getDay()] };
+    if (A.libreDia(d)) o.dia_libre = A.libreDia(d);
     if (hoy && f === hoy) o.en_curso = true;
     if (d.peso) o.peso_kg = d.peso;
     if (d.grasaPct) o.grasa_pct_bascula = d.grasaPct;
@@ -161,6 +164,7 @@ export function exportarSemana(lunes, datos, { version, hoy } = {}) {
       "Medidas corporales en cm con cinta métrica (D = lado derecho, I = izquierdo; brazo contraído; hombros = contorno de pecho + hombros).",
       "Grasa y masa muscular vienen de una báscula de bioimpedancia doméstica: son estimaciones con mucho error en un día suelto; valóralas solo como tendencia de varias semanas.",
       "Un día sin comida, pasos, sueño o peso significa 'sin apuntar', no cero. Un día con en_curso=true es hoy y aún no ha terminado: no cuenta en las medias.",
+      "dia_libre: el usuario marcó el día como libre y no cuenta en las medias. 'fuera' = comida fuera o evento (comida sin apuntar bien): fuera de las medias de comida, el balance y la calibración; la actividad sí cuenta. 'enfermo' = además fuera del gasto medio, los pasos y el sueño. Lo apuntado ese día es orientativo.",
       `Gasto: estimación (basal Mifflin-St Jeor + actividad ACSM neta + digestión ${aj.gasto.digestionPct ?? 10} % de lo comido)${R.actividad.calibrado ? `, multiplicado por ${R.actividad.factor.toFixed(2)} según la evolución real del peso` : ", sin calibrar con el peso todavía (la fórmula suele quedarse corta)"}.`
     ],
     perfil: { sexo: p.sexo, edad: edadEn(p.nacimiento, R.domingo), altura_cm: p.altura, peso_calculo_kg: r1(R.peso.calculo) },
@@ -172,6 +176,7 @@ export function exportarSemana(lunes, datos, { version, hoy } = {}) {
         fuera_de_rango: R.entreno.fueraDeRango.map(x => `${x.g}: ${r1(x.sets)} (rango ${x.min}-${x.max})`) },
       comida: { dias_registrados: R.comida.dias, kcal_media: r0(R.comida.kcal), prot_media_g: r1(R.comida.prot), prot_g_kg: r1(R.comida.protGkg ? Math.round(R.comida.protGkg * 100) / 100 : null),
         hid_media_g: r1(R.comida.hid), gra_media_g: r1(R.comida.gra), fib_media_g: r1(R.comida.fib), dias_dentro_10pct: R.comida.dentro10 },
+      dias_libres: R.libres.map(x => `${x.fecha} (${x.motivo})`),
       actividad: { pasos_media: r0(R.actividad.pasosMedia), dias_con_pasos: R.actividad.diasPasos, dias_objetivo_pasos: R.actividad.diasObjetivo,
         cardio_sesiones: R.actividad.cardio.sesiones, cardio_min: r0(R.actividad.cardio.min), gasto_medio_kcal: r0(R.actividad.gastoMedio), balance_medio_kcal: r0(R.actividad.balanceMedio) },
       sueno: R.sueno.noches ? { noches: R.sueno.noches, media_h: r1(R.sueno.mediaMin / 60), noches_con_objetivo: R.sueno.conObjetivo, objetivo_h: (aj.sueno || {}).objetivoH || A.SUENO_OBJETIVO_H,
@@ -200,10 +205,11 @@ export function textoSemana(e) {
   L.push(`Actividad: ${r.actividad.pasos_media ?? "—"} pasos de media (${r.actividad.dias_objetivo_pasos}/${r.actividad.dias_con_pasos} días con objetivo), cardio ${r.actividad.cardio_sesiones} sesiones / ${r.actividad.cardio_min} min. Gasto medio ${r.actividad.gasto_medio_kcal ?? "—"} kcal, balance medio ${r.actividad.balance_medio_kcal ?? "—"} kcal.`);
   if (r.sueno.noches) L.push(`Sueño (${r.sueno.noches} noches): ${r.sueno.media_h} h de media, ${r.sueno.noches_con_objetivo} noches con ${r.sueno.objetivo_h} h o más${r.sueno.fases_media_min ? `; fases medias: profundo ${r.sueno.fases_media_min.profundo} min, ligero ${r.sueno.fases_media_min.ligero}, REM ${r.sueno.fases_media_min.rem}, despierto ${r.sueno.fases_media_min.despierto}` : ""}${r.sueno.variacion_hora_acostarse_min != null ? `; la hora de acostarse varía ±${r.sueno.variacion_hora_acostarse_min} min` : ""}.`);
   if (r.composicion_bascula.medidas) { const c = r.composicion_bascula; L.push(`Báscula (${c.medidas} medidas, estimación): grasa ${c.grasa_pct_media ?? "—"} %, masa grasa ${c.masa_grasa_kg_media ?? "—"} kg, masa magra ${c.masa_magra_kg_media ?? "—"} kg, músculo ${c.musculo_kg_media ?? "—"} kg.`); }
+  if (r.dias_libres && r.dias_libres.length) L.push(`Días libres (fuera de las medias): ${r.dias_libres.join(", ")}.`);
   L.push(`Peso: media ${r.peso.media_semana_kg ?? "—"} kg (semana anterior ${r.peso.media_semana_anterior_kg ?? "—"}), cambio ${r.peso.cambio_kg ?? "—"} kg, tendencia ${r.peso.tendencia_kg_semana ?? "—"} kg/semana.`);
   L.push(`\n## Días`);
   e.dias.forEach(d => {
-    const p = [`### ${d.dia} ${d.fecha}${d.en_curso ? " (en curso, incompleto)" : ""}`];
+    const p = [`### ${d.dia} ${d.fecha}${d.en_curso ? " (en curso, incompleto)" : ""}${d.dia_libre ? ` · DÍA LIBRE (${d.dia_libre}): no cuenta en las medias` : ""}`];
     const meta = [d.sueno ? `durmió ${d.sueno.horas} h${d.sueno.acostarse ? ` (${d.sueno.acostarse}–${d.sueno.despertar})` : ""}` : null, d.peso_kg ? `peso ${d.peso_kg} kg${d.grasa_pct_bascula ? ` (grasa ${d.grasa_pct_bascula} %)` : ""}${d.musculo_kg_bascula ? ` (músculo ${d.musculo_kg_bascula} kg)` : ""}` : d.grasa_pct_bascula ? `grasa ${d.grasa_pct_bascula} %` : null, d.pasos ? `${d.pasos} pasos` : null, d.gasto_kcal ? `gasto ${d.gasto_kcal.total} kcal` : null].filter(Boolean);
     if (meta.length) p.push(meta.join(" · "));
     if (d.medidas_cm) p.push(`Medidas (cm): ${Object.entries(d.medidas_cm).map(([k, v]) => `${k} ${v}`).join(", ")}`);
@@ -234,14 +240,15 @@ export function relacionSueno(datos, desde, hasta, hoy) {
     { k: "justo", n: `${f1h(obj - 60)} a ${f1h(obj)}`, test: m => m >= obj - 60 && m < obj },
     { k: "bien", n: `${f1h(obj)} o más`, test: m => m >= obj }
   ].map(g => ({ ...g, dias: [] }));
+  const libres = A.libresEn(X.dias);
   X.dias.forEach(d => {
     const s = A.suenoDe(d);
-    if (!s || d.fecha < desde || d.fecha > hasta || (hoy && d.fecha >= hoy)) return;
+    if (!s || d.fecha < desde || d.fecha > hasta || (hoy && d.fecha >= hoy) || libres[d.fecha] === "enfermo") return;
     const g = grupos.find(x => x.test(s.min)); if (g) g.dias.push(d.fecha);
   });
   const media = l => l.length ? l.reduce((a, b) => a + b, 0) / l.length : null;
   return grupos.map(g => {
-    const comida = g.dias.filter(f => X.ingesta[f] >= minimoComida);
+    const comida = g.dias.filter(f => X.ingesta[f] >= minimoComida && !libres[f]);
     const tot = comida.map(f => K.totalComidas(X.diario.find(d => d.fecha === f).comidas, X.mapa));
     const pasos = g.dias.map(f => (X.dias.find(d => d.fecha === f) || {}).pasos).filter(v => v > 0);
     const ses = g.dias.map(f => X.sesiones.find(s => s.fecha === f && s.ejercicios.some(e => e.series.some(completa)))).filter(Boolean);

@@ -410,6 +410,9 @@ body.con-hoja { overflow: hidden; }
 .fases > i { display: block; height: 100%; }
 .fila-fuente { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .fila-fuente:empty { display: none; }
+/* Día libre (no cuenta para las medias) */
+.chip-libre { color: var(--warn); border-color: var(--warn); gap: 6px; }
+.libre-on { border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
 .fila-fuente .chip { min-height: 28px; font-size: 12.5px; }
 .chip.fuente-hc { border-color: var(--ok); color: var(--ok); }
 .tabla-scroll { overflow-x: auto; margin: 0 -4px; }

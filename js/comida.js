@@ -6,6 +6,8 @@
 
 import { COMIDAS, SUPERS, hoyISO, toISO } from "./model.js";
 import * as K from "./comida-calc.js";
+import * as A from "./actividad-calc.js";
+import { bloqueLibre } from "./actividad.js";
 
 let C = null;
 export function init(ctx) { C = ctx; }
@@ -233,6 +235,7 @@ function vDiario() {
       ${!vacio(d) ? `<button class="btn sm" data-c="dia-a-menu">Guardar como menú</button>
       <button class="btn sm danger" data-c="vaciar-dia">${C.icon("papelera", 16)}Vaciar</button>` : ""}
     </div></div>
+  ${bloqueLibre(F.fecha)}
   ${resumen(d, t, true)}
   ${bloqueComidas(d, t)}
   ${recientes.length ? `<div class="card" data-sec="recientes"><p class="card-title">Últimos días con registro</p>
@@ -246,12 +249,13 @@ function vSemana() {
   if (!F.semana) F.semana = lunesDe(hoyISO());
   const mp = mapa(), o = objetivo(), peso = C.peso();
   const dias = Array.from({ length: 7 }, (_, i) => sumarDias(F.semana, i)).map(f => {
-    const d = C.S.diario.find(x => x.fecha === f);
-    if (vacio(d)) return { f, vacio: true };
+    const d = C.S.diario.find(x => x.fecha === f), libre = A.libreDia(C.S.dias.find(x => x.fecha === f));
+    if (vacio(d)) return { f, vacio: true, libre };
     const t = K.totalComidas(d.comidas, mp), cs = K.costeComidas(d.comidas, mp);
-    return { f, t, pct: o.kcal > 0 ? t.kcal / o.kcal * 100 : 0, cs };
+    return { f, t, pct: o.kcal > 0 ? t.kcal / o.kcal * 100 : 0, cs, libre };
   });
-  const con = dias.filter(x => !x.vacio);
+  const con = dias.filter(x => !x.vacio && !x.libre);   // los días libres no cuentan en las medias
+  const nLibres = dias.filter(x => x.libre).length;
   const media = k => con.length ? con.reduce((s, x) => s + x.t[k], 0) / con.length : 0;
   const dentro = con.filter(x => Math.abs(x.pct - 100) <= 10).length;
   const coste = con.reduce((s, x) => s + x.cs.coste, 0);
@@ -261,15 +265,15 @@ function vSemana() {
   return `<div class="card">
     <div class="fecha-nav">
       <button class="icon-btn sm" data-c="semana" data-n="-1" aria-label="Semana anterior">${C.icon("izq", 18)}</button>
-      <div style="flex:1;text-align:center"><b>${esc(C.fecha(F.semana))} – ${esc(C.fecha(sumarDias(F.semana, 6)))}</b><div class="muted">${con.length} días con registro</div></div>
+      <div style="flex:1;text-align:center"><b>${esc(C.fecha(F.semana))} – ${esc(C.fecha(sumarDias(F.semana, 6)))}</b><div class="muted">${con.length} días con registro${nLibres ? ` · ${nLibres} ${nLibres === 1 ? "día libre" : "días libres"}` : ""}</div></div>
       <button class="icon-btn sm" data-c="semana" data-n="1" aria-label="Semana siguiente">${C.icon("der", 18)}</button>
     </div>
     ${F.semana !== lunesDe(hoyISO()) ? `<div class="btn-row"><button class="btn sm" data-c="semana-actual">Semana actual</button></div>` : ""}
   </div>
   <div class="card" data-sec="sem-graf"><p class="card-title">Calorías por día</p>
     <div class="sem-graf">${dias.map((x, i) => `<button class="sem-dia" data-c="ir-dia" data-f="${x.f}" aria-label="${esc(C.fecha(x.f))}">
-      <span class="sem-barra">${x.vacio ? "" : `<i class="sem-fill" style="height:${Math.max(3, x.t.kcal / max * 100)}%;background:${colPct(x.pct)}"></i>`}<i class="sem-obj" style="bottom:${o.kcal / max * 100}%"></i></span>
-      <span class="sem-num mono">${x.vacio ? "–" : f0(x.t.kcal)}</span><span class="sem-lb">${L[i]}</span></button>`).join("")}</div>
+      <span class="sem-barra">${x.vacio ? "" : `<i class="sem-fill" style="height:${Math.max(3, x.t.kcal / max * 100)}%;background:${x.libre ? "var(--mute)" : colPct(x.pct)}"></i>`}<i class="sem-obj" style="bottom:${o.kcal / max * 100}%"></i></span>
+      <span class="sem-num mono">${x.libre ? "libre" : x.vacio ? "–" : f0(x.t.kcal)}</span><span class="sem-lb">${L[i]}</span></button>`).join("")}</div>
     <p class="muted" style="margin:0">La raya marca tu objetivo (${f0(o.kcal)} kcal). Toca un día para abrirlo en el diario.</p></div>
   <div class="card" data-sec="sem-medias"><p class="card-title">Medias de la semana</p>
     ${con.length ? `<div class="row"><span>Calorías</span><span><b>${f0(media("kcal"))}</b> kcal</span></div>
@@ -277,7 +281,8 @@ function vSemana() {
     ${peso ? `<div class="row"><span>Proteína por kilo</span><span><b>${f1(media("prot") / peso)}</b> g/kg</span></div>` : ""}
     <div class="row"><span>Días dentro del ±10 %</span><span style="color:${dentro / con.length >= 0.7 ? "var(--ok)" : "var(--warn)"}"><b>${dentro}</b> de ${con.length}</span></div>
     ${coste > 0 ? `<div class="row"><span>Coste medio al día</span><span>${eur(coste / con.length)} <span class="muted">· total ${eur(coste)}</span></span></div>` : ""}`
-    : `<p class="muted" style="margin:0">Sin días registrados esta semana.</p>`}</div>`;
+    : `<p class="muted" style="margin:0">Sin días registrados esta semana.</p>`}
+    ${nLibres ? `<p class="muted" style="margin:0">${nLibres === 1 ? "El día libre no cuenta" : `Los ${nLibres} días libres no cuentan`} en estas medias (en gris en el gráfico).</p>` : ""}</div>`;
 }
 
 /* ---------- menús ---------- */

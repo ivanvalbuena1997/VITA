@@ -35,10 +35,13 @@ export function tarjetasHoy() {
   const peso = A.pesoEn(C.S.dias, aj.perfil, hoy);
   const o = K.objetivoGramos(aj.objetivo, peso.valor);
   const out = [];
+  const libre = A.libreDia(C.S.dias.find(d => d.fecha === hoy));
+  const avisoLibre = libre ? `<p style="margin:0"><span class="chip chip-libre">${C.icon("aviso", 14)} Día libre · ${esc(A.MOTIVOS_LIBRE[libre].toLowerCase())}</span> <span class="muted">Hoy no cuenta para las medias.</span></p>` : "";
 
   // Balance
   const gasto = g.total != null ? g.total * fac : null, bal = gasto != null ? t.kcal - gasto : null;
   out.push(`<div class="card" data-sec="h-balance"><p class="card-title">Balance de hoy</p>
+    ${avisoLibre}
     ${gasto == null ? `<p class="err" style="margin:0">Faltan datos del perfil para el gasto: ${esc(g.faltan.join(", "))}.</p>` : `
     <div class="balance">
       <div><span class="muted">Comido</span><b class="mono">${f0(t.kcal)}</b></div>
@@ -62,7 +65,7 @@ export function tarjetasHoy() {
 
   // Sueño de anoche
   const su = A.suenoDe(C.S.dias.find(d => d.fecha === hoy)), objS = (aj.sueno || {}).objetivoH || A.SUENO_OBJETIVO_H;
-  const sem = A.resumenSueno(C.S.dias, Array.from({ length: 7 }, (_, i) => sumarDias(hoy, -i)), objS);
+  const sem = A.resumenSueno(C.S.dias, Array.from({ length: 7 }, (_, i) => sumarDias(hoy, -i)).filter(f => A.libreDia(C.S.dias.find(d => d.fecha === f)) !== "enfermo"), objS);
   const colS = su ? (su.min >= objS * 60 ? "var(--ok)" : su.min >= objS * 60 - 60 ? "var(--acc)" : "var(--warn)") : null;
   out.push(`<div class="card" data-sec="h-sueno"><p class="card-title">Sueño de anoche</p>
     ${su ? `<div class="kcal-hero"><div><b class="mono" style="color:${colS}">${Math.floor(su.min / 60)}<small>h</small> ${String(Math.round(su.min % 60)).padStart(2, "0")}<small>min</small></b><span class="muted"> de ${f1(objS)} h</span></div>
@@ -111,7 +114,8 @@ export function vSemana() {
   return `<div class="card"><div class="fecha-nav">
       <button class="icon-btn sm" data-r="sem" data-n="-1" aria-label="Semana anterior">${C.icon("izq", 18)}</button>
       <div style="flex:1;text-align:center"><b>${esc(C.fecha(S.lunes))} – ${esc(C.fecha(S.domingo))}</b><div class="muted">${actual ? `semana en curso · las medias cuentan ${S.completas.length} día(s) completos` : "semana completa"}</div></div>
-      <button class="icon-btn sm" data-r="sem" data-n="1" aria-label="Semana siguiente" ${actual ? "disabled" : ""}>${C.icon("der", 18)}</button></div></div>
+      <button class="icon-btn sm" data-r="sem" data-n="1" aria-label="Semana siguiente" ${actual ? "disabled" : ""}>${C.icon("der", 18)}</button></div>
+    ${S.libres.length ? `<p class="muted" style="margin:0;text-align:center">Días libres (fuera de las medias): ${S.libres.map(x => `${esc(C.fecha(x.fecha))} (${esc(A.MOTIVOS_LIBRE[x.motivo].toLowerCase())})`).join(" · ")}</p>` : ""}</div>
   <div class="card" data-sec="s-entreno"><p class="card-title">Entreno</p>
     ${fila("Sesiones", `<b>${e.sesiones}</b>`)}${fila("Series", `<b>${e.series}</b>`)}${fila("Volumen", `<b>${f0(e.volumenKg)}</b> kg`)}
     ${e.nota != null ? fila("Nota de volumen", `<b style="color:${tier}">${e.nota}</b>/100`) : ""}

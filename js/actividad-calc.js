@@ -136,6 +136,18 @@ export function entreno(sesion, peso, aj) {
 
 /* ---------- gasto de un día ----------
    ctx: { dias, sesiones, ajustes, ingesta: fecha -> kcal comidas (o undefined si no hay diario) } */
+/* ---------- día libre ----------
+   dias[].libre = "fuera" | "enfermo". El día no cuenta para las medias:
+   - «fuera» (comida fuera o evento: comida sin apuntar bien): fuera las medias de
+     comida, el balance y la calibración; la actividad del día sí cuenta.
+   - «enfermo»: además fuera el gasto medio, el objetivo sugerido, los pasos y el sueño.
+   El peso no se toca. Lo apuntado se conserva. */
+export const MOTIVOS_LIBRE = { fuera: "Comida fuera / evento", enfermo: "Enfermo" };
+export const libreDia = d => d && MOTIVOS_LIBRE[d.libre] ? d.libre : null;
+export const cuentaComida = d => !libreDia(d);
+export const cuentaActividad = d => libreDia(d) !== "enfermo";
+export function libresEn(dias) { const m = {}; dias.forEach(d => { const l = libreDia(d); if (l) m[d.fecha] = l; }); return m; }
+
 export function gastoDia(fecha, ctx) {
   const a = ctx.ajustes, perfil = a.perfil;
   const dia = ctx.dias.find(d => d.fecha === fecha) || { fecha };
@@ -158,7 +170,7 @@ export function gastoDia(fecha, ctx) {
   const kDigestion = ingesta != null ? ingesta * (a.gasto.digestionPct ?? 10) / 100 : 0;
   const total = b == null ? null : b + kPasos + en.kcal + kCardio + kDigestion;
   return { fecha, peso, pesoFuente: p.fuente, basal: b, pasos, descontados, kPasos, entreno: en, kEntreno: en.kcal, cardio, kCardio,
-    ingesta: ingesta ?? null, kDigestion, total, faltan, conPasos: pasos > 0 };
+    ingesta: ingesta ?? null, kDigestion, total, faltan, conPasos: pasos > 0, libre: libreDia(dia) };
 }
 
 /* ---------- calibración con el peso real ----------
@@ -171,7 +183,8 @@ export function calibracion(hasta, ctx) {
   // Solo días con la comida completa: un día con menos de la mitad del objetivo
   // casi seguro que tiene comidas sin apuntar y falsearía la calibración.
   const minimo = (ctx.ajustes.objetivo.kcal || 0) * C.minimoComida;
-  const diasComida = Object.keys(ctx.ingesta).filter(f => f >= desde && f <= hasta && ctx.ingesta[f] >= minimo).sort();
+  const libres = libresEn(ctx.dias);   // los días libres no cuentan (su comida no está bien apuntada)
+  const diasComida = Object.keys(ctx.ingesta).filter(f => f >= desde && f <= hasta && ctx.ingesta[f] >= minimo && !libres[f]).sort();
   const span = pes.length >= 2 ? entre(pes[0].fecha, pes[pes.length - 1].fecha) : 0;
   const estado = { desde, hasta, pesajes: pes.length, span, diasComida: diasComida.length, listo: false, falta: [] };
   if (pes.length < C.pesajesMin) estado.falta.push(`${C.pesajesMin - pes.length} pesaje(s) más`);
@@ -197,7 +210,7 @@ export function objetivoSugerido(hoy, ctx) {
   const cal = calibracion(ayer, ctx);
   const usar = ctx.ajustes.gasto.usarCalibracion !== false && cal.listo;
   const factor = usar ? cal.factor : 1;
-  const dias = Array.from({ length: 7 }, (_, i) => sumarDias(ayer, -i)).map(f => gastoDia(f, ctx)).filter(g => g.total != null && (g.conPasos || g.entreno.series || g.cardio.length));
+  const dias = Array.from({ length: 7 }, (_, i) => sumarDias(ayer, -i)).map(f => gastoDia(f, ctx)).filter(g => g.total != null && g.libre !== "enfermo" && (g.conPasos || g.entreno.series || g.cardio.length));
   if (dias.length < 4) return { listo: false, dias: dias.length, cal };
   // Los días sin comida apuntada no llevan digestión: se completa con el objetivo actual para no infravalorar
   const objetivo = ctx.ajustes.objetivo.kcal, pct = (ctx.ajustes.gasto.digestionPct ?? 10) / 100;

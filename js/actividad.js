@@ -36,7 +36,7 @@ function ctxGasto() {
 }
 /* Guarda solo los campos que cambian (null = quitar el campo). Si el día se
    queda sin datos, se borra. Así no se pisa lo que escriba la app compañera. */
-const DATOS_DIA = ["pasos", "peso", "cardio", "sueno", "grasaPct", "musculoKg", "medidas"];
+const DATOS_DIA = ["pasos", "peso", "cardio", "sueno", "grasaPct", "musculoKg", "medidas", "libre"];
 function guardarDia(f, campos) {
   let d = diaDe(f);
   if (!d) { d = { fecha: f }; C.S.dias.push(d); }
@@ -49,6 +49,21 @@ function guardarDia(f, campos) {
   if (!DATOS_DIA.some(k => d[k] != null)) {
     C.S.dias = C.S.dias.filter(x => x !== d); C.DB.borrarDoc(C.S.user.uid, "dias", f).catch(fallo);
   } else C.DB.actualizarDoc(C.S.user.uid, "dias", f, { fecha: f, ...limpio }).catch(fallo);
+}
+/* Día libre (comida fuera o enfermo): tarjeta para marcarlo, en Progreso → Día y en Comida → Diario */
+const EFECTO_LIBRE = {
+  fuera: "No cuenta para las medias de comida, el balance ni la calibración del gasto. Los pasos, el entreno, el cardio y el sueño sí cuentan.",
+  enfermo: "No cuenta para las medias de comida, gasto, balance, calibración, pasos ni sueño. El peso sí cuenta."
+};
+export function bloqueLibre(f) {
+  const m = A.libreDia(diaDe(f)), otro = m === "fuera" ? "enfermo" : "fuera";
+  if (m) return `<div class="card libre-on" data-sec="d-libre"><p class="card-title">Día libre</p>
+    <p style="margin:0"><span class="chip chip-libre">${C.icon("aviso", 14)} ${esc(A.MOTIVOS_LIBRE[m])}</span></p>
+    <p class="muted" style="margin:0">${EFECTO_LIBRE[m]} Lo apuntado se conserva.</p>
+    <div class="btn-row"><button class="btn sm" data-libre="${otro}" data-f="${f}">Cambiar a «${esc(A.MOTIVOS_LIBRE[otro])}»</button><button class="btn sm" data-libre="quitar" data-f="${f}">Quitar día libre</button></div></div>`;
+  return `<div class="card" data-sec="d-libre"><p class="card-title">Día libre</p>
+    <p class="muted" style="margin:0">¿Comida fuera que no puedes apuntar bien, o un día enfermo? Márcalo y no contará para las medias. Lo apuntado se conserva.</p>
+    <div class="btn-row"><button class="btn sm" data-libre="fuera" data-f="${f}">${esc(A.MOTIVOS_LIBRE.fuera)}</button><button class="btn sm" data-libre="enfermo" data-f="${f}">${esc(A.MOTIVOS_LIBRE.enfermo)}</button></div></div>`;
 }
 const hayHC = () => C.S.dias.some(d => d.sincronizado || d.pasosFuente === "health-connect" || (d.sueno && d.sueno.fuente === "health-connect"));
 const fuenteTxt = fu => fu === "health-connect" ? `<span class="chip fuente-hc">Health Connect</span>` : fu === "manual" ? `<span class="chip">a mano</span>` : "";
@@ -135,6 +150,7 @@ function vDia() {
       <button class="icon-btn sm" data-a="dia" data-n="1" aria-label="Día siguiente" ${f >= hoyISO() ? "disabled" : ""}>${C.icon("der", 18)}</button>
       ${f !== hoyISO() ? `<button class="btn sm" data-a="hoy">Hoy</button>` : `<span class="chip">hoy</span>`}
     </div></div>
+  ${bloqueLibre(f)}
   <div class="card" data-sec="d-pasos"><p class="card-title">Pasos</p>
     <div class="fila-dato"><input class="num grande" id="a-pasos" inputmode="numeric" value="${d.pasos || ""}" placeholder="0" aria-label="Pasos del día"><span class="muted">de ${f0(obj)}</span></div>
     <div class="mbar-pista grande"><i style="width:${pct}%;background:${pct >= 100 ? "var(--ok)" : "var(--acc)"}"></i></div>
@@ -275,20 +291,24 @@ function vPasos() {
   const r = P.rango.pasos, n = RANGOS[r], hoy = hoyISO(), obj = C.S.ajustes.actividad.pasosObjetivo || 8000;
   const fechas = Array.from({ length: n }, (_, i) => sumarDias(hoy, -(n - 1 - i)));
   const val = f => (diaDe(f) || {}).pasos || 0;
+  const enfermo = f => A.libreDia(diaDe(f)) === "enfermo";
+  const valM = f => enfermo(f) ? 0 : val(f);   // para las medias: los días libres por enfermedad no cuentan
   let puntos;
   if (n > 31) {   // por semanas: media diaria de los días apuntados
     const sem = {};
-    fechas.forEach(f => { const d = new Date(f + "T00:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); const k = toISO(d); (sem[k] = sem[k] || []).push(val(f)); });
+    fechas.forEach(f => { const d = new Date(f + "T00:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); const k = toISO(d); (sem[k] = sem[k] || []).push(valM(f)); });
     puntos = Object.entries(sem).map(([k, l]) => { const c = l.filter(Boolean); const v = c.length ? c.reduce((a, b) => a + b, 0) / c.length : 0; return { x: corta(k), titulo: `Semana del ${corta(k)}`, v, color: v >= obj ? "var(--ok)" : "var(--acc)" }; });
-  } else puntos = fechas.map(f => ({ x: corta(f), v: val(f), color: val(f) >= obj ? "var(--ok)" : "var(--acc)" }));
-  const ult7 = Array.from({ length: 7 }, (_, i) => val(sumarDias(hoy, -i))).filter(Boolean);
-  let racha = 0; for (let i = (val(hoy) >= obj ? 0 : 1); i < 400; i++) { if (val(sumarDias(hoy, -i)) >= obj) racha++; else break; }
-  const con = fechas.map(val).filter(Boolean);
+  } else puntos = fechas.map(f => ({ x: corta(f), v: val(f), color: enfermo(f) ? "var(--mute)" : val(f) >= obj ? "var(--ok)" : "var(--acc)", ...(enfermo(f) ? { titulo: `${corta(f)} · día libre (enfermo)` } : {}) }));
+  const ult7 = Array.from({ length: 7 }, (_, i) => valM(sumarDias(hoy, -i))).filter(Boolean);
+  // racha: un día libre por enfermedad ni suma ni la corta
+  let racha = 0; for (let i = (val(hoy) >= obj || enfermo(hoy) ? 0 : 1); i < 400; i++) { const f = sumarDias(hoy, -i); if (enfermo(f)) continue; if (val(f) >= obj) racha++; else break; }
+  const con = fechas.map(valM).filter(Boolean);
+  const nEnf = fechas.filter(enfermo).length;
   const cumplidos = con.filter(v => v >= obj).length;
   const altura = num(C.S.ajustes.perfil.altura);
   return selector("pasos", r, ["7d", "1m", "6m", "1y"]) + `
   <div class="card" data-sec="p-graf"><p class="card-title">${n > 31 ? "Media diaria por semana" : "Pasos por día"}</p>${barras(puntos, { linea: obj, unidad: "pasos" })}
-    <p class="muted" style="margin:0">La raya es tu objetivo (${f0(obj)} pasos). En verde, los ${n > 31 ? "periodos" : "días"} que lo cumplen.</p></div>
+    <p class="muted" style="margin:0">La raya es tu objetivo (${f0(obj)} pasos). En verde, los ${n > 31 ? "periodos" : "días"} que lo cumplen.${nEnf ? ` ${nEnf === 1 ? "Un día libre por enfermedad no cuenta" : `${nEnf} días libres por enfermedad no cuentan`} en las medias${n > 31 ? "" : " (en gris)"}.` : ""}</p></div>
   <div class="card" data-sec="p-datos"><p class="card-title">Resumen</p>
     <div class="grid3">
       <div class="stat"><b>${ult7.length ? f0(ult7.reduce((a, b) => a + b, 0) / ult7.length) : "—"}</b><span>media últimos 7 días</span></div>
@@ -303,7 +323,8 @@ function vPasos() {
 function vSueno() {
   const r = P.rango.sueno, n = RANGOS[r], hoy = hoyISO(), obj = objSueno();
   const fechas = Array.from({ length: n }, (_, i) => sumarDias(hoy, -(n - 1 - i)));
-  const res = A.resumenSueno(C.S.dias, fechas, obj);
+  const enfermo = f => A.libreDia(diaDe(f)) === "enfermo", nEnf = fechas.filter(f => enfermo(f) && A.suenoDe(diaDe(f))).length;
+  const res = A.resumenSueno(C.S.dias, fechas.filter(f => !enfermo(f)), obj);   // las noches de días libres por enfermedad no cuentan
   // Cada noche: profundo, ligero y REM apilados; lo dormido sin detalle de fase (noches a mano o sin fases) en gris
   const puntos = fechas.map(f => {
     const s = A.suenoDe(diaDe(f)); if (!s) return { x: corta(f), v: 0 };
@@ -330,7 +351,7 @@ function vSueno() {
   <div class="card" data-sec="z-graf"><p class="card-title">Horas dormidas por noche</p>
     ${res.noches ? barras(puntos, { linea: obj, unidad: "h", fmt: f1, rejilla: 2 }) : `<p class="muted" style="margin:0">Sin noches apuntadas en este periodo. Apúntalas en Progreso → Día.</p>`}
     ${res.noches ? leyendaFases : ""}
-    <p class="muted" style="margin:0">La raya es tu objetivo (${f1(obj)} h). Cada barra es el tiempo dormido de la noche, sin los ratos despierto, repartido por fases. Las noches sin fases (las apuntadas a mano o sin detalle del reloj) van en gris. Cada noche va en el día en que te despiertas.</p></div>
+    <p class="muted" style="margin:0">La raya es tu objetivo (${f1(obj)} h). Cada barra es el tiempo dormido de la noche, sin los ratos despierto, repartido por fases. Las noches sin fases (las apuntadas a mano o sin detalle del reloj) van en gris. Cada noche va en el día en que te despiertas.${nEnf ? ` ${nEnf === 1 ? "La noche de un día libre por enfermedad sale en el gráfico pero no cuenta" : `Las ${nEnf} noches de días libres por enfermedad salen en el gráfico pero no cuentan`} en las medias.` : ""}</p></div>
   ${res.noches ? `<div class="card" data-sec="z-datos"><p class="card-title">Resumen · ${RANGO_TXT[r]}</p>
     <div class="grid3">
       <div class="stat"><b style="color:${colorSueno(res.mediaMin, obj)}">${f1(res.mediaMin / 60)}</b><span>horas de media (${res.noches} noches)</span></div>
@@ -435,7 +456,8 @@ function vGasto() {
   const gs = fechas.map(f => A.gastoDia(f, ctx)).filter(g => g.total != null && (g.conPasos || g.entreno.series || g.cardio.length || g.ingesta != null));
   const sug = A.objetivoSugerido(hoy, ctx);
   const objActual = C.S.ajustes.objetivo.kcal;
-  const conAmbos = gs.filter(g => g.ingesta != null);
+  const conAmbos = gs.filter(g => g.ingesta != null && !g.libre);   // los días libres no cuentan en el balance
+  const nLibres = gs.filter(g => g.libre).length;
   const mediaG = conAmbos.length ? conAmbos.reduce((s, g) => s + g.total * fac, 0) / conAmbos.length : 0;
   const mediaI = conAmbos.length ? conAmbos.reduce((s, g) => s + g.ingesta, 0) / conAmbos.length : 0;
   return selector("gasto", r, ["7d", "1m", "3m"]) + `
@@ -445,7 +467,8 @@ function vGasto() {
       { nombre: "Objetivo", color: "var(--mute)", puntos: [{ x: gs[0].fecha, v: objActual }, { x: gs[gs.length - 1].fecha, v: objActual }], grosor: 1.2, discontinua: true }])
       : `<p class="muted" style="margin:0">Sin datos en este periodo.</p>`}
     ${conAmbos.length ? `<div class="row"><span>Media de los ${conAmbos.length} días con comida</span><span>come ${f0(mediaI)} · gasta ${f0(mediaG)} kcal</span></div>
-      <div class="row"><span>Balance medio</span><span style="color:${mediaI - mediaG > 0 ? "var(--warn)" : "var(--ok)"}"><b>${mediaI - mediaG > 0 ? "+" : "−"}${f0(Math.abs(mediaI - mediaG))}</b> kcal/día</span></div>` : ""}</div>
+      <div class="row"><span>Balance medio</span><span style="color:${mediaI - mediaG > 0 ? "var(--warn)" : "var(--ok)"}"><b>${mediaI - mediaG > 0 ? "+" : "−"}${f0(Math.abs(mediaI - mediaG))}</b> kcal/día</span></div>` : ""}
+    ${nLibres ? `<p class="muted" style="margin:0">${nLibres === 1 ? "Hay 1 día libre" : `Hay ${nLibres} días libres`} en el periodo: salen en el gráfico, pero no cuentan en el balance medio ni en la calibración.</p>` : ""}</div>
   <div class="card" data-sec="g-cal"><p class="card-title">Calibración con tu peso</p>
     ${cal.listo ? `
       <div class="row"><span>Comida media (${cal.diasComida} días)</span><span><b>${f0(cal.ingesta)}</b> kcal</span></div>
@@ -453,7 +476,7 @@ function vGasto() {
       <div class="row"><span>Gasto real según tu peso</span><span><b>${f0(cal.real)}</b> kcal</span></div>
       <div class="row"><span>Gasto según la fórmula</span><span><b>${f0(cal.estimado)}</b> kcal</span></div>
       <div class="row total"><span>Factor de corrección</span><span><b class="mono acc">× ${f2(cal.factor)}</b>${cal.limitado ? ` <span class="muted">(salía × ${f2(cal.bruto)}, limitado a ±25 %)</span>` : ""}</span></div>
-      <p class="muted" style="margin:0">Gasto real = comida media − cambio de peso × 7.700 kcal/kg, en las últimas 4 semanas (${esc(C.fecha(cal.desde))} – ${esc(C.fecha(cal.hasta))}). Solo cuenta los días con la comida completa (al menos la mitad del objetivo) y supone que los demás se parecen a ellos. ${usarCal ? "Se está aplicando." : "Desactivado en Ajustes."}</p>`
+      <p class="muted" style="margin:0">Gasto real = comida media − cambio de peso × 7.700 kcal/kg, en las últimas 4 semanas (${esc(C.fecha(cal.desde))} – ${esc(C.fecha(cal.hasta))}). Solo cuenta los días con la comida completa (al menos la mitad del objetivo) y que no son días libres, y supone que los demás se parecen a ellos. ${usarCal ? "Se está aplicando." : "Desactivado en Ajustes."}</p>`
     : `<p class="muted" style="margin:0">Aún no hay datos suficientes. Falta: ${esc(cal.falta.join(", "))}. Se necesitan, en las últimas 4 semanas, ${A.CALIBRACION.pesajesMin} pesajes repartidos en al menos ${A.CALIBRACION.diasMin} días y ${A.CALIBRACION.diarioMin} días con la comida completa (al menos la mitad de tu objetivo; los días con menos seguramente tienen comidas sin apuntar y no cuentan).</p>`}</div>
   <div class="card" data-sec="g-obj"><p class="card-title">Objetivo sugerido</p>
     ${sug.listo ? `
@@ -483,6 +506,13 @@ export function vAjustes() {
 /* ================= eventos ================= */
 export function click(e) {
   const t = e.target;
+  const lb = t.closest("[data-libre]");   // también desde Comida → Diario
+  if (lb) {
+    const v = lb.dataset.libre, f = lb.dataset.f;
+    guardarDia(f, { libre: v === "quitar" ? null : v });
+    C.toast(v === "quitar" ? "Ya no es día libre: vuelve a contar." : `Día libre: ${A.MOTIVOS_LIBRE[v].toLowerCase()}.`);
+    C.render(); return true;
+  }
   const s = t.closest("[data-asub]"); if (s) { P.sub = s.dataset.asub; P.cardio = null; P.sueno = false; C.render(); return true; }
   const rg = t.closest("[data-arango]"); if (rg) { const [k, v] = rg.dataset.arango.split(":"); P.rango[k] = v; C.render(); return true; }
   const b = t.closest("[data-a]"); if (!b) return false;
